@@ -7,7 +7,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/jose-pr/importpatch/test.yml)](https://github.com/jose-pr/importpatch/actions/workflows/test.yml)
 
 **Post-import hooks that a package registers just by being installed.** A
-distribution declares "when `requests` is imported, call `mypkg.hooks:patch`"
+distribution declares "when `requests` is imported, call `mypkg.hooks.patch`"
 as an entry point, and every program in that environment gets the patch the
 moment it imports `requests`, without importing `mypkg` itself. **A hook that
 fails is logged and skipped; it never breaks the import it patches.**
@@ -16,7 +16,7 @@ Documentation: <https://jose-pr.github.io/importpatch/>.
 ## Features
 
 - **Registration by entry point** — the `importpatch` group: name = the module to
-  patch, value = `package.module:function`. Uninstalling the package removes its hooks.
+  patch, value = the patcher's dotted name. Uninstalling the package removes its hooks.
 - **Active on install** — the wheel ships `importpatch.pth`, so the hook runs at the
   start of every interpreter in the environment; `IMPORTPATCH_DISABLE=1` turns it off.
 - **Works with any loader** — the module is found by Python's own finders and its loader
@@ -43,7 +43,7 @@ A package that gives every `requests` call a default timeout declares, in its
 
 ```toml
 [project.entry-points.importpatch]
-requests = "mypkg.hooks:patch_requests"
+requests = "mypkg.hooks.patch_requests"
 ```
 
 and in `mypkg/hooks.py`:
@@ -65,7 +65,7 @@ gets the patched `Session.request`. Registering in-process needs no packaging:
 ```python
 import importpatch
 
-importpatch.add("json", "mypkg.hooks:patch_json")  # runs at once if json is loaded
+importpatch.add("json", "mypkg.hooks.patch_json")  # runs at once if json is loaded
 ```
 
 ## API overview
@@ -85,16 +85,21 @@ hooks off. It has one section per module to patch, then one patcher per line:
 ```ini
 # lines starting with # or ; are comments
 [json]
-mypkg.hooks:patch_json
+mypkg.hooks.patch_json
 
 [requests]
-otherpkg.hooks:patch_requests = false
+otherpkg.hooks.patch_requests = false
 ```
 
 A patcher alone, or `= true`, enables it; `= false` disables it, whether a package's
 entry point, an earlier file or the same file registered it (booleans: `1`/`0`,
-`true`/`false`, `yes`/`no`, `on`/`off`). A patcher without `:function` means that
-module's `patch`.
+`true`/`false`, `yes`/`no`, `on`/`off`).
+
+A patcher is a dotted name. When it names a function, the function is called with
+the imported module: `patch_json(module)`. When it names a module, that module's
+`importpatch(name, module)` is called with the imported module's name and the
+module, so one module can patch several targets. The entry-point spelling
+`pkg.mod:function` is the same patcher as `pkg.mod.function`.
 
 Two files are read and merged, after the entry points, each overriding what came
 before it:
@@ -104,7 +109,8 @@ before it:
 | system | `%PROGRAMDATA%\pyimportpatch.cfg` | `/etc/pyimportpatch.cfg` | `IMPORTPATCH_SYSTEM_CONFIG` |
 | user | `%APPDATA%\pyimportpatch.cfg` | `$XDG_CONFIG_HOME/pyimportpatch.cfg` (default `~/.config`) | `IMPORTPATCH_CONFIG` |
 
-The user file is not read under `python -I` or `-s`; nothing is read from the
+Each variable may list several files separated by `os.pathsep` (`:`, or `;` on
+Windows), applied in order. The user files are not read under `python -I` or `-s`; nothing is read from the
 working directory. A line that cannot be read is logged with the file and line
 number, and skipped.
 

@@ -1,7 +1,7 @@
 # importpatch
 
 **Post-import hooks that a package registers just by being installed.** A
-distribution declares "when `requests` is imported, call `mypkg.hooks:patch`" as an
+distribution declares "when `requests` is imported, call `mypkg.hooks.patch`" as an
 entry point, and every program in that environment gets the patch the moment it
 imports `requests`. A hook that fails is logged and skipped; it never breaks the
 import it patches.
@@ -21,7 +21,7 @@ Declare the hook in your package's `pyproject.toml`:
 
 ```toml
 [project.entry-points.importpatch]
-requests = "mypkg.hooks:patch_requests"
+requests = "mypkg.hooks.patch_requests"
 ```
 
 `patch_requests(module)` is called with the `requests` module right after it is
@@ -30,13 +30,14 @@ imported. In a running program, without packaging:
 ```python
 import importpatch
 
-importpatch.add("json", "mypkg.hooks:patch_json")  # runs at once if json is loaded
+importpatch.add("json", "mypkg.hooks.patch_json")  # runs at once if json is loaded
 ```
 
-A patcher written `package.module` (no `:function`) means that module's `patch`.
+A patcher naming a module, rather than a function, is called through that module's
+`importpatch(name, module)`.
 Hooks not provided by a package go in `pyimportpatch.cfg` (system-wide in `/etc`
 or `%PROGRAMDATA%`, per user in the platform configuration directory): a `[json]`
-section, then `mypkg.hooks:patch_json` on its own line. `patcher = false` switches
+section, then `mypkg.hooks.patch_json` on its own line. `patcher = false` switches
 a hook off, an installed package's included.
 
 ## Learn more

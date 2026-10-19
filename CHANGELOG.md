@@ -14,8 +14,9 @@ Planned as 0.2.0; it changes the 0.1 API.
 ### Added
 
 - Hooks registered by entry point: a distribution declares
-  `[project.entry-points.importpatch]` with `<module> = "<package.module>:<function>"`,
-  and the function is called with the module right after it is imported.
+  `[project.entry-points.importpatch]` with `<module> = "<dotted.patcher>"`. A function
+  is called with the module right after it is imported; a module is called through its
+  `importpatch(name, module)`.
 - The wheel ships `importpatch.pth`: installing the package activates the hook in every
   interpreter of the environment, and uninstalling removes it.
   `IMPORTPATCH_DISABLE=1` turns it off.
@@ -26,8 +27,7 @@ Planned as 0.2.0; it changes the 0.1 API.
   included). A system file (`/etc/pyimportpatch.cfg`, `%PROGRAMDATA%` on Windows,
   or `$IMPORTPATCH_SYSTEM_CONFIG`) and then the user's (`$XDG_CONFIG_HOME`,
   `%APPDATA%` on Windows, or `$IMPORTPATCH_CONFIG`) are applied over the entry
-  points. A patcher may be `package.module:function` or `package.module` (its
-  `patch`).
+  points. Each variable may list several files separated by `os.pathsep`.
 - MIT license.
 
 ### Changed

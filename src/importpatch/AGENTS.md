@@ -17,17 +17,19 @@ when first asked for).
 ## Patchers and targets
 
 A **target** is a module name (`"requests"`, `"urllib.request"`). A **patcher** is a
-string naming a callable: `"package.module:function"` (dotted attribute paths allowed
-after the colon), or `"package.module"`, meaning that module's `patch`. It is called
-with the target module object right after the module's code has run, and its return
-value is ignored. A patcher's module is imported only when its target is imported.
+dotted name, resolved with `pkgutil.resolve_name`. A function is called as
+`function(module)`; a module is called through its `importpatch(name, module)`, with
+the target's name and the module, so one module can serve several targets. It runs
+right after the target's code has run, and its return value is ignored.
+`pkg.mod:function` (the entry-point spelling) is stored as `pkg.mod.function`, so
+either spelling enables or disables the same patcher. A patcher's module is imported only when its target is imported.
 
 ## Registering from a package (entry points)
 
 ```toml
 [project.entry-points.importpatch]
-requests = "mypkg.hooks:patch_requests"
-"urllib.request" = "mypkg.hooks:patch_urllib"
+requests = "mypkg.hooks.patch_requests"
+"urllib.request" = "mypkg.hooks.patch_urllib"
 ```
 
 - Group `importpatch`; entry-point name = target, value = patcher (`[extras]` ignored).
@@ -91,9 +93,9 @@ Blank lines and lines starting with `#` or `;` are ignored; a section may repeat
 file; each line enables or disables relative to everything before it, so a file can
 switch off a package's entry point.
 
-- System file: `$IMPORTPATCH_SYSTEM_CONFIG`, else `%PROGRAMDATA%\pyimportpatch.cfg`
+- System files: `$IMPORTPATCH_SYSTEM_CONFIG`, else `%PROGRAMDATA%\pyimportpatch.cfg`
   on Windows and `/etc/pyimportpatch.cfg` elsewhere. Always read.
-- User file: `$IMPORTPATCH_CONFIG`, else `%APPDATA%\pyimportpatch.cfg` on Windows and
+- User files: `$IMPORTPATCH_CONFIG`, else `%APPDATA%\pyimportpatch.cfg` on Windows and
   `$XDG_CONFIG_HOME/pyimportpatch.cfg` (default `~/.config`) elsewhere. Not read in
   isolated mode (`python -I`) or with `-s`.
 
@@ -106,8 +108,9 @@ skipped.
 - `IMPORTPATCH_DISABLE` — `1`/`true`/`yes`/`on` (any case) makes `bootstrap()` do
   nothing; empty or `0`/`false`/`no`/`off` leaves it on. Any other value is logged and
   the hooks stay on.
-- `IMPORTPATCH_CONFIG` — path of the user configuration file.
-- `IMPORTPATCH_SYSTEM_CONFIG` — path of the system configuration file.
+- `IMPORTPATCH_CONFIG` — the user configuration files, separated by `os.pathsep`
+  (`:`, or `;` on Windows), applied in order.
+- `IMPORTPATCH_SYSTEM_CONFIG` — the system configuration files, the same way.
 
 ## Gotchas
 
