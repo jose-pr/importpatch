@@ -234,31 +234,35 @@ def _config_path() -> "str | None":
         base = os.environ.get("APPDATA")
     else:
         base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
-    return os.path.join(base, "importpatch", "patches.json") if base else None
+    return os.path.join(base, "pyimportpatch.cfg") if base else None
 
 
 def _read_config(path: str) -> "list[tuple[str, str]]":
-    """``(target, patcher)`` pairs from a ``{"target": ["patcher", ...]}`` file;
-    a missing file has none."""
+    """``(target, patcher)`` pairs from an INI-style file: each ``[target]``
+    section lists one patcher per line; ``#`` and ``;`` start a comment line.
+    A missing file has none."""
     if not os.path.isfile(path):
         return []
-    import json
-
     try:
         with open(path, encoding="utf-8") as stream:
-            data = json.load(stream)
+            lines = stream.read().splitlines()
     except (OSError, ValueError) as exc:
         _log("cannot read %s: %s", path, exc)
         return []
-    if not isinstance(data, dict):
-        _log("%s: expected an object of module name -> list of patchers", path)
-        return []
     pairs = []
-    for target, patchers in data.items():
-        if not isinstance(patchers, list) or not all(isinstance(p, str) for p in patchers):
-            _log("%s: %r must map to a list of patcher strings; skipped", path, target)
+    target = None
+    for number, line in enumerate(lines, 1):
+        line = line.strip()
+        if not line or line[0] in "#;":
             continue
-        pairs.extend((target, patcher) for patcher in patchers)
+        if line.startswith("[") and line.endswith("]"):
+            target = line[1:-1].strip() or None
+            if target is None:
+                _log("%s:%d: empty section name", path, number)
+        elif target is None or any(c.isspace() for c in line):
+            _log("%s:%d: expected [module] or one patcher per line, got %r; skipped", path, number, line)
+        else:
+            pairs.append((target, line))
     return pairs
 
 
@@ -277,8 +281,8 @@ def bootstrap() -> None:
     ``importpatch.pth``. Repeated calls do nothing.
 
     The configuration file is ``$IMPORTPATCH_CONFIG``, else
-    ``%APPDATA%\\importpatch\\patches.json`` on Windows and
-    ``$XDG_CONFIG_HOME/importpatch/patches.json`` (default ``~/.config``)
+    ``%APPDATA%\\pyimportpatch.cfg`` on Windows and
+    ``$XDG_CONFIG_HOME/pyimportpatch.cfg`` (default ``~/.config``)
     elsewhere. It is not read in isolated mode (``python -I``) or with
     ``-s``.
     """

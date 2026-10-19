@@ -148,36 +148,64 @@ def test_a_missing_module_still_raises_modulenotfounderror(modules):
 # ---- configuration file -------------------------------------------------------------
 
 
-def test_config_pairs(tmp_path):
-    path = tmp_path / "patches.json"
-    path.write_text('{"csv": ["a:f", "b"], "json": []}', encoding="utf-8")
-    assert importpatch._read_config(str(path)) == [("csv", "a:f"), ("csv", "b")]
-    assert importpatch._read_config(str(tmp_path / "missing.json")) == []
+CONFIG = """
+# patchers per module
+[csv]
+a:f
+b
+
+; another module
+[urllib.request]
+pkg.mod:patch
+[csv]
+c.d:e.f
+"""
+
+
+def test_config_sections_list_patchers(tmp_path):
+    path = tmp_path / "pyimportpatch.cfg"
+    path.write_text(CONFIG, encoding="utf-8")
+    assert importpatch._read_config(str(path)) == [
+        ("csv", "a:f"),
+        ("csv", "b"),
+        ("urllib.request", "pkg.mod:patch"),
+        ("csv", "c.d:e.f"),
+    ]
+    assert importpatch._read_config(str(tmp_path / "missing.cfg")) == []
 
 
 @pytest.mark.parametrize(
     "text, message",
     [
-        ("{not json", "cannot read"),
-        ('["csv"]', "expected an object"),
-        ('{"csv": "a:f"}', "must map to a list"),
+        ("a:f\n[csv]\nb\n", ":1: expected [module]"),
+        ("[csv]\na:f extra\nb\n", ":2: expected [module]"),
+        ("[]\nb\n", ":1: empty section name"),
     ],
 )
-def test_a_bad_config_is_logged_with_its_path(tmp_path, caplog, text, message):
-    path = tmp_path / "patches.json"
+def test_a_bad_config_line_is_logged_with_its_place(tmp_path, caplog, text, message):
+    path = tmp_path / "pyimportpatch.cfg"
     path.write_text(text, encoding="utf-8")
     with caplog.at_level(logging.WARNING, logger="importpatch"):
+        pairs = importpatch._read_config(str(path))
+    assert pairs in ([("csv", "b")], [])
+    assert str(path) + message in caplog.text
+
+
+def test_an_undecodable_config_is_logged(tmp_path, caplog):
+    path = tmp_path / "pyimportpatch.cfg"
+    path.write_bytes(b"[csv]\ncaf\xe9:f\n")
+    with caplog.at_level(logging.WARNING, logger="importpatch"):
         assert importpatch._read_config(str(path)) == []
-    assert message in caplog.text and str(path) in caplog.text
+    assert "cannot read" in caplog.text and str(path) in caplog.text
 
 
 def test_config_location(monkeypatch, tmp_path):
-    monkeypatch.setenv("IMPORTPATCH_CONFIG", str(tmp_path / "x.json"))
-    assert importpatch._config_path() == str(tmp_path / "x.json")
+    monkeypatch.setenv("IMPORTPATCH_CONFIG", str(tmp_path / "x.cfg"))
+    assert importpatch._config_path() == str(tmp_path / "x.cfg")
     monkeypatch.delenv("IMPORTPATCH_CONFIG")
     monkeypatch.setenv("APPDATA", str(tmp_path))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    assert importpatch._config_path() == str(tmp_path / "importpatch" / "patches.json")
+    assert importpatch._config_path() == str(tmp_path / "pyimportpatch.cfg")
 
 
 @pytest.mark.parametrize("value, disabled", [("1", True), ("On", True), ("", False), ("0", False), ("no", False)])

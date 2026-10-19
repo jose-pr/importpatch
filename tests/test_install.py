@@ -36,9 +36,8 @@ def test_the_config_file_adds_patchers(interpreter):
 
 
 def test_the_default_config_location_is_read(interpreter):
-    target = interpreter.config_home / "importpatch" / "patches.json"
-    target.parent.mkdir(exist_ok=True)
-    target.write_text('{"json": ["ip_helper:mark"]}', encoding="utf-8")
+    target = interpreter.config_home / "pyimportpatch.cfg"
+    target.write_text("[json]\nip_helper:mark\n", encoding="utf-8")
     try:
         result = interpreter.run("import json; print(json.PATCHED_BY)")
         assert result.stdout.strip() == "ip_helper"

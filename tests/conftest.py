@@ -1,4 +1,3 @@
-import json
 import os
 import subprocess
 import sys
@@ -40,6 +39,10 @@ def write_module(directory: Path, name: str, source: str) -> Path:
         parent.joinpath("__init__.py").touch()
     path.write_text(textwrap.dedent(source), encoding="utf-8")
     return path
+
+
+def config_text(patchers: "dict[str, list[str]]") -> str:
+    return "".join(f"[{target}]\n" + "".join(p + "\n" for p in found) for target, found in patchers.items())
 
 
 class Interpreter:
@@ -85,9 +88,9 @@ class Interpreter:
         lines = ["[importpatch]"] + [f"{target} = {value}" for target, value in entry_points.items()]
         (info / "entry_points.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    def write_config(self, data: object) -> Path:
-        path = self.root / "patches.json"
-        path.write_text(data if isinstance(data, str) else json.dumps(data), encoding="utf-8")
+    def write_config(self, patchers: "dict[str, list[str]]") -> Path:
+        path = self.root / "pyimportpatch.cfg"
+        path.write_text(config_text(patchers), encoding="utf-8")
         return path
 
 
