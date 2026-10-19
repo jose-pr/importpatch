@@ -1,8 +1,8 @@
 """Post-import hooks: run a function on a module right after it is imported.
 
 Hooks come from three places, merged: the ``importpatch`` entry-point group
-of every installed distribution (name = the module to patch, value =
-``package.module:function``), the user's configuration file, and
+of every installed distribution (name = the module to patch, value = the
+patcher, ``package.module.function``), the configuration files, and
 :func:`add`. The wheel installs ``importpatch.pth``, so :func:`bootstrap`
 runs at the start of every interpreter in the environment;
 ``IMPORTPATCH_DISABLE=1`` turns it off.
@@ -23,8 +23,8 @@ __all__ = ("add", "bootstrap", "inject", "patches", "remove")
 
 _GROUP = "importpatch"
 
-# target module name -> patchers ("package.module:function" or
-# "package.module", which means its ``patch`` attribute), in registration order.
+# target module name -> patchers (dotted names of a function or a module; see
+# _call), in registration order.
 _registry: "dict[str, list[str]]" = {}
 _lock = _thread.allocate_lock()
 _bootstrapped = False
@@ -40,20 +40,28 @@ def _log(message: str, *args: object, exc_info: bool = False) -> None:
     logging.getLogger("importpatch").warning(message, *args, exc_info=exc_info)
 
 
-def _resolve(patcher: str):
-    import importlib
+def _normalise(patcher: str) -> str:
+    # The entry-point form "pkg.mod:function" names the same patcher as
+    # "pkg.mod.function"; one spelling lets a file disable either.
+    return patcher.strip().replace(":", ".")
 
-    module_name, _, attribute = patcher.partition(":")
-    target = importlib.import_module(module_name.strip())
-    for part in (attribute.strip() or "patch").split("."):
-        target = getattr(target, part)
-    return target
+
+def _call(patcher: str, name: str, module: ModuleType) -> None:
+    """``pkg.mod.function`` is called as ``function(module)``; a patcher that
+    names a module is called as ``importpatch(name, module)`` from it."""
+    from pkgutil import resolve_name
+
+    found = resolve_name(patcher)
+    if isinstance(found, ModuleType):
+        found.importpatch(name, module)
+    else:
+        found(module)
 
 
 def _run(name: str, module: ModuleType, patchers: "list[str]") -> None:
     for patcher in patchers:
         try:
-            _resolve(patcher)(module)
+            _call(patcher, name, module)
         except Exception:
             _log("patcher %s for module %s failed", patcher, name, exc_info=True)
 
@@ -145,9 +153,12 @@ def _install_finder() -> None:
 
 def add(target: str, patcher: str) -> None:
     """Run ``patcher`` on module ``target`` after it is imported, or now if it
-    already is. ``patcher`` is ``"package.module:function"``, or
-    ``"package.module"`` for that module's ``patch``; it is called with the
-    module. Adding the same pair twice has no effect."""
+    already is. ``patcher`` is a dotted name: a function, called as
+    ``function(module)``, or a module, whose ``importpatch(target, module)``
+    is called. ``pkg.mod:function`` (the entry-point spelling) is the same
+    patcher as ``pkg.mod.function``. Adding the same pair twice has no
+    effect."""
+    patcher = _normalise(patcher)
     _install_finder()
     with _lock:
         patchers = _registry.setdefault(target, [])
@@ -165,8 +176,8 @@ def remove(target: str, patcher: "str | None" = None) -> None:
     with _lock:
         if patcher is None:
             _registry.pop(target, None)
-        elif patcher in _registry.get(target, ()):
-            _registry[target].remove(patcher)
+        elif _normalise(patcher) in _registry.get(target, ()):
+            _registry[target].remove(_normalise(patcher))
 
 
 def patches() -> "dict[str, tuple[str, ...]]":
@@ -222,32 +233,40 @@ def _parse_group(text: str) -> "list[tuple[str, str]]":
             continue
         if in_group and "=" in line:
             name, _, value = line.partition("=")
-            pairs.append((name.strip(), value.split("[")[0].strip()))
+            pairs.append((name.strip(), _normalise(value.split("[")[0])))
     return pairs
 
 
 _CONFIG_NAME = "pyimportpatch.cfg"
 
 
-def _system_config_path() -> "str | None":
-    explicit = os.environ.get("IMPORTPATCH_SYSTEM_CONFIG")
+def _path_list(variable: str) -> "list[str] | None":
+    """The files a variable lists, separated by ``os.pathsep`` (``:``, or
+    ``;`` on Windows); ``None`` when it is unset or empty."""
+    value = os.environ.get(variable, "")
+    paths = [path for path in value.split(os.pathsep) if path.strip()]
+    return paths or None
+
+
+def _system_config_paths() -> "list[str]":
+    explicit = _path_list("IMPORTPATCH_SYSTEM_CONFIG")
     if explicit:
         return explicit
     if os.name == "nt":
         base = os.environ.get("PROGRAMDATA")
-        return os.path.join(base, _CONFIG_NAME) if base else None
-    return os.path.join("/etc", _CONFIG_NAME)
+        return [os.path.join(base, _CONFIG_NAME)] if base else []
+    return [os.path.join("/etc", _CONFIG_NAME)]
 
 
-def _config_path() -> "str | None":
-    explicit = os.environ.get("IMPORTPATCH_CONFIG")
+def _config_paths() -> "list[str]":
+    explicit = _path_list("IMPORTPATCH_CONFIG")
     if explicit:
         return explicit
     if os.name == "nt":
         base = os.environ.get("APPDATA")
     else:
         base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
-    return os.path.join(base, _CONFIG_NAME) if base else None
+    return [os.path.join(base, _CONFIG_NAME)] if base else []
 
 
 def _read_config(path: str) -> "list[tuple[str, str, bool]]":
@@ -281,7 +300,7 @@ def _read_config(path: str) -> "list[tuple[str, str, bool]]":
         elif has_value and (not value or value not in _TRUE + _FALSE):
             _log("%s:%d: %r is not a boolean (1/0, true/false, yes/no, on/off); skipped", path, number, value)
         else:
-            entries.append((target, patcher, not has_value or value in _TRUE))
+            entries.append((target, _normalise(patcher), not has_value or value in _TRUE))
     return entries
 
 
@@ -314,12 +333,14 @@ def bootstrap() -> None:
     to enable or disable what the earlier ones registered. Run once per
     interpreter by ``importpatch.pth``; repeated calls do nothing.
 
-    System file: ``$IMPORTPATCH_SYSTEM_CONFIG``, else
+    System files: ``$IMPORTPATCH_SYSTEM_CONFIG``, else
     ``%PROGRAMDATA%\\pyimportpatch.cfg`` on Windows and
-    ``/etc/pyimportpatch.cfg`` elsewhere. User file:
+    ``/etc/pyimportpatch.cfg`` elsewhere. User files:
     ``$IMPORTPATCH_CONFIG``, else ``%APPDATA%\\pyimportpatch.cfg`` on Windows
     and ``$XDG_CONFIG_HOME/pyimportpatch.cfg`` (default ``~/.config``)
     elsewhere; not read in isolated mode (``python -I``) or with ``-s``.
+    Either variable may list several files separated by ``os.pathsep``,
+    applied in order.
     """
     global _bootstrapped
     if _bootstrapped or _disabled():
@@ -331,12 +352,11 @@ def bootstrap() -> None:
         entries.extend((target, patcher, True) for target, patcher in _entry_points())
     except Exception:
         _log("cannot read the %s entry points", _GROUP, exc_info=True)
-    paths = [_system_config_path()]
+    paths = _system_config_paths()
     if not (sys.flags.isolated or sys.flags.no_user_site):
-        paths.append(_config_path())
+        paths += _config_paths()
     for path in paths:
-        if path:
-            entries.extend(_read_config(path))
+        entries.extend(_read_config(path))
     for target, patcher in _merge(entries):
         add(target, patcher)
 
