@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "importpatch"
-version = "0.2.0"
+version = "0.2.1"
 authors = [{ name = "jose-pr", email = "jose-pr@coqui.dev" }]
 description = "Post-import hooks: run a function on a module right after it is imported, registered by entry point"
 readme = "README.md"

@@ -9,6 +9,16 @@ Releases before 0.2.0 kept no changelog.
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-10-19
+
+### Fixed
+
+- A patcher for a submodule (`urllib.request`) could not reach it as an attribute of
+  its package: the import system binds it only after the loader returns, so
+  `import urllib.request; urllib.request.X` in the patcher's module failed ("cannot
+  access submodule ... most likely due to a circular import") and the patch was
+  skipped. The submodule is now bound on its package before its patchers run.
+
 ## [0.2.0] - 2026-10-19
 
 ### Added
@@ -57,5 +67,6 @@ Releases before 0.2.0 kept no changelog.
 - After `enable`, every interpreter printed `NameError: name 'file' is not defined` at
   exit.
 
-[Unreleased]: https://github.com/jose-pr/importpatch/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/jose-pr/importpatch/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/jose-pr/importpatch/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/jose-pr/importpatch/compare/bf5beb3...v0.2.0
