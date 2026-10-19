@@ -1,4 +1,27 @@
-/pyenv
-/private
-**/__pycache__
-/dist/**/*
+# Nothing dot-prefixed at the repository root is tracked except these.
+/.*
+!/.gitignore
+!/.gitattributes
+!/.github/
+
+# Private agent config, personal overrides.
+.agents
+*.local.*
+CLAUDE*
+.claude
+
+# Build and docs output
+build/
+dist/
+site/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

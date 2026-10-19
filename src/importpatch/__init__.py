@@ -1,0 +1,304 @@
+"""Post-import hooks: run a function on a module right after it is imported.
+
+Hooks come from three places, merged: the ``importpatch`` entry-point group
+of every installed distribution (name = the module to patch, value =
+``package.module:function``), the user's configuration file, and
+:func:`add`. The wheel installs ``importpatch.pth``, so :func:`bootstrap`
+runs at the start of every interpreter in the environment;
+``IMPORTPATCH_DISABLE=1`` turns it off.
+
+A hook that cannot be imported or that raises is logged on the
+``importpatch`` logger and skipped: it never fails the import of the module
+it patches.
+"""
+
+from __future__ import annotations
+
+import _thread
+import os
+import sys
+from types import ModuleType
+
+__all__ = ("add", "bootstrap", "inject", "patches", "remove")
+
+_GROUP = "importpatch"
+
+# target module name -> patchers ("package.module:function" or
+# "package.module", which means its ``patch`` attribute), in registration order.
+_registry: "dict[str, list[str]]" = {}
+_lock = _thread.allocate_lock()
+_bootstrapped = False
+_TRUE = ("1", "true", "yes", "on")
+_FALSE = ("", "0", "false", "no", "off")
+
+
+def _log(message: str, *args: object, exc_info: bool = False) -> None:
+    # logging is imported only when there is something to report, to keep
+    # interpreter start-up cheap.
+    import logging
+
+    logging.getLogger("importpatch").warning(message, *args, exc_info=exc_info)
+
+
+def _resolve(patcher: str):
+    import importlib
+
+    module_name, _, attribute = patcher.partition(":")
+    target = importlib.import_module(module_name.strip())
+    for part in (attribute.strip() or "patch").split("."):
+        target = getattr(target, part)
+    return target
+
+
+def _run(name: str, module: ModuleType, patchers: "list[str]") -> None:
+    for patcher in patchers:
+        try:
+            _resolve(patcher)(module)
+        except Exception:
+            _log("patcher %s for module %s failed", patcher, name, exc_info=True)
+
+
+class _Loader:
+    """Delegates to the loader that would have loaded the module, then runs
+    its patchers once the module has executed."""
+
+    __slots__ = ("_loader",)
+
+    def __init__(self, loader) -> None:
+        self._loader = loader
+
+    def __getattr__(self, name: str):
+        return getattr(self._loader, name)
+
+    def __repr__(self) -> str:
+        return f"<importpatch loader for {self._loader!r}>"
+
+    def exec_module(self, module: ModuleType) -> None:
+        self._loader.exec_module(module)
+        with _lock:
+            patchers = list(_registry.get(module.__name__, ()))
+        _run(module.__name__, module, patchers)
+
+
+class _LegacyLoader:
+    """The same for a loader with only ``load_module`` (Python 3.9's
+    ``zipimporter``)."""
+
+    __slots__ = ("_loader",)
+
+    def __init__(self, loader) -> None:
+        self._loader = loader
+
+    def __getattr__(self, name: str):
+        return getattr(self._loader, name)
+
+    def __repr__(self) -> str:
+        return f"<importpatch loader for {self._loader!r}>"
+
+    def load_module(self, fullname: str) -> ModuleType:
+        module = self._loader.load_module(fullname)
+        with _lock:
+            patchers = list(_registry.get(fullname, ()))
+        _run(fullname, module, patchers)
+        return module
+
+
+class _Finder:
+    """First on ``sys.meta_path``: for a module with patchers, asks the other
+    finders for its spec and wraps that spec's loader."""
+
+    def __init__(self) -> None:
+        self._busy: "set[str]" = set()
+
+    def __repr__(self) -> str:
+        return "<importpatch finder>"
+
+    def find_spec(self, fullname: str, path=None, target=None):
+        if fullname not in _registry or fullname in self._busy:
+            return None
+        self._busy.add(fullname)
+        try:
+            spec = None
+            for finder in list(sys.meta_path):
+                find_spec = getattr(finder, "find_spec", None)
+                if finder is self or find_spec is None:
+                    continue
+                spec = find_spec(fullname, path, target)
+                if spec is not None:
+                    break
+        finally:
+            self._busy.discard(fullname)
+        if spec is not None and hasattr(spec.loader, "exec_module"):
+            spec.loader = _Loader(spec.loader)
+        elif spec is not None and hasattr(spec.loader, "load_module"):
+            spec.loader = _LegacyLoader(spec.loader)
+        return spec
+
+
+_finder = _Finder()
+
+
+def _install_finder() -> None:
+    if _finder not in sys.meta_path:
+        sys.meta_path.insert(0, _finder)
+
+
+def add(target: str, patcher: str) -> None:
+    """Run ``patcher`` on module ``target`` after it is imported, or now if it
+    already is. ``patcher`` is ``"package.module:function"``, or
+    ``"package.module"`` for that module's ``patch``; it is called with the
+    module. Adding the same pair twice has no effect."""
+    _install_finder()
+    with _lock:
+        patchers = _registry.setdefault(target, [])
+        if patcher in patchers:
+            return
+        patchers.append(patcher)
+    module = sys.modules.get(target)
+    if module is not None:
+        _run(target, module, [patcher])
+
+
+def remove(target: str, patcher: "str | None" = None) -> None:
+    """Stop running ``patcher`` (every patcher when ``None``) on future imports
+    of ``target``. Patches already applied stay applied."""
+    with _lock:
+        if patcher is None:
+            _registry.pop(target, None)
+        elif patcher in _registry.get(target, ()):
+            _registry[target].remove(patcher)
+
+
+def patches() -> "dict[str, tuple[str, ...]]":
+    """Every registered target and its patchers, in registration order."""
+    with _lock:
+        return {target: tuple(found) for target, found in _registry.items() if found}
+
+
+def _entry_points() -> "list[tuple[str, str]]":
+    """``(target, patcher)`` for every ``importpatch`` entry point of the
+    distributions on ``sys.path``; the first distribution of a name wins.
+
+    Reads ``*.dist-info/entry_points.txt`` (and ``*.egg-info``) directly:
+    ``importlib.metadata`` would add tens of milliseconds to every
+    interpreter start.
+    """
+    found: "list[tuple[str, str]]" = []
+    seen: "set[str]" = set()
+    for entry in sys.path:
+        try:
+            names = os.listdir(entry or ".")
+        except OSError:
+            continue
+        for name in names:
+            stem, dot, suffix = name.rpartition(".")
+            if not dot or suffix not in ("dist-info", "egg-info"):
+                continue
+            distribution = stem.split("-")[0].lower().replace("_", "-").replace(".", "-")
+            if distribution in seen:
+                continue
+            seen.add(distribution)
+            try:
+                with open(os.path.join(entry or ".", name, "entry_points.txt"), encoding="utf-8") as stream:
+                    text = stream.read()
+            except OSError:
+                continue
+            if f"[{_GROUP}]" in text:
+                found.extend(_parse_group(text))
+    return found
+
+
+def _parse_group(text: str) -> "list[tuple[str, str]]":
+    """The ``importpatch`` section of an ``entry_points.txt`` (an INI file of
+    ``name = module:attribute [extras]`` lines)."""
+    pairs = []
+    in_group = False
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line[0] in "#;":
+            continue
+        if line.startswith("["):
+            in_group = line == f"[{_GROUP}]"
+            continue
+        if in_group and "=" in line:
+            name, _, value = line.partition("=")
+            pairs.append((name.strip(), value.split("[")[0].strip()))
+    return pairs
+
+
+def _config_path() -> "str | None":
+    explicit = os.environ.get("IMPORTPATCH_CONFIG")
+    if explicit:
+        return explicit
+    if os.name == "nt":
+        base = os.environ.get("APPDATA")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "importpatch", "patches.json") if base else None
+
+
+def _read_config(path: str) -> "list[tuple[str, str]]":
+    """``(target, patcher)`` pairs from a ``{"target": ["patcher", ...]}`` file;
+    a missing file has none."""
+    if not os.path.isfile(path):
+        return []
+    import json
+
+    try:
+        with open(path, encoding="utf-8") as stream:
+            data = json.load(stream)
+    except (OSError, ValueError) as exc:
+        _log("cannot read %s: %s", path, exc)
+        return []
+    if not isinstance(data, dict):
+        _log("%s: expected an object of module name -> list of patchers", path)
+        return []
+    pairs = []
+    for target, patchers in data.items():
+        if not isinstance(patchers, list) or not all(isinstance(p, str) for p in patchers):
+            _log("%s: %r must map to a list of patcher strings; skipped", path, target)
+            continue
+        pairs.extend((target, patcher) for patcher in patchers)
+    return pairs
+
+
+def _disabled() -> bool:
+    value = os.environ.get("IMPORTPATCH_DISABLE", "").strip().lower()
+    if value in _TRUE:
+        return True
+    if value not in _FALSE:
+        _log("IMPORTPATCH_DISABLE=%r is not a boolean (1/0, true/false, yes/no, on/off); hooks stay on", value)
+    return False
+
+
+def bootstrap() -> None:
+    """Install the import hook and register every entry-point and
+    configuration-file patcher; run once per interpreter by
+    ``importpatch.pth``. Repeated calls do nothing.
+
+    The configuration file is ``$IMPORTPATCH_CONFIG``, else
+    ``%APPDATA%\\importpatch\\patches.json`` on Windows and
+    ``$XDG_CONFIG_HOME/importpatch/patches.json`` (default ``~/.config``)
+    elsewhere. It is not read in isolated mode (``python -I``) or with
+    ``-s``.
+    """
+    global _bootstrapped
+    if _bootstrapped or _disabled():
+        return
+    _bootstrapped = True
+    _install_finder()
+    try:
+        pairs = _entry_points()
+    except Exception:
+        pairs = []
+        _log("cannot read the %s entry points", _GROUP, exc_info=True)
+    if not (sys.flags.isolated or sys.flags.no_user_site):
+        path = _config_path()
+        if path:
+            pairs.extend(_read_config(path))
+    for target, patcher in pairs:
+        add(target, patcher)
+
+
+# importpatch 0.1 wrote a .pth calling inject().
+inject = bootstrap
