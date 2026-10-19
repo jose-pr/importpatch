@@ -59,6 +59,12 @@ def _call(patcher: str, name: str, module: ModuleType) -> None:
 
 
 def _run(name: str, module: ModuleType, patchers: "list[str]") -> None:
+    # The import system binds a submodule on its package only after its loader
+    # returns; bind it now, so a patcher (or a module it imports) can reach
+    # the target as package.child.
+    package, _, child = name.rpartition(".")
+    if package in sys.modules and sys.modules[package] is not None:
+        setattr(sys.modules[package], child, module)
     for patcher in patchers:
         try:
             _call(patcher, name, module)

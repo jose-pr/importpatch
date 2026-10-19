@@ -73,6 +73,21 @@ def test_adding_the_same_pair_twice_runs_it_once(modules):
     assert importpatch.patches()["ip_target"] == ("ip_patcher.mark",)
 
 
+def test_a_patcher_reaches_its_submodule_target_as_a_package_attribute(modules):
+    # The import system binds ip_pkg2.inner on ip_pkg2 only after the loader
+    # returns; a patcher module that reads it attribute-style must still work.
+    write_module(modules, "ip_pkg2.inner", "VALUE = 5\n")
+    write_module(
+        modules,
+        "ip_attr_patcher",
+        "import ip_pkg2.inner\nSEEN = ip_pkg2.inner.VALUE\n\ndef mark(module):\n    module.PATCHED = SEEN\n",
+    )
+    importpatch.add("ip_pkg2.inner", "ip_attr_patcher.mark")
+    import ip_pkg2.inner
+
+    assert ip_pkg2.inner.PATCHED == 5
+
+
 def test_a_submodule_of_a_package_is_patched(modules):
     write_module(modules, "ip_pkg.inner", "VALUE = 7\n")
     importpatch.add("ip_pkg.inner", "ip_patcher.mark")
