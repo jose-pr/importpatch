@@ -9,7 +9,7 @@ Releases before 0.2.0 kept no changelog.
 
 ## [Unreleased]
 
-Planned as 0.2.0; it changes the 0.1 API.
+## [0.2.0] - 2026-10-19
 
 ### Added
 
@@ -57,4 +57,5 @@ Planned as 0.2.0; it changes the 0.1 API.
 - After `enable`, every interpreter printed `NameError: name 'file' is not defined` at
   exit.
 
-[Unreleased]: https://github.com/jose-pr/importpatch/compare/bf5beb3...HEAD
+[Unreleased]: https://github.com/jose-pr/importpatch/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/jose-pr/importpatch/compare/bf5beb3...v0.2.0
