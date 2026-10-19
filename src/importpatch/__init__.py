@@ -226,6 +226,19 @@ def _parse_group(text: str) -> "list[tuple[str, str]]":
     return pairs
 
 
+_CONFIG_NAME = "pyimportpatch.cfg"
+
+
+def _system_config_path() -> "str | None":
+    explicit = os.environ.get("IMPORTPATCH_SYSTEM_CONFIG")
+    if explicit:
+        return explicit
+    if os.name == "nt":
+        base = os.environ.get("PROGRAMDATA")
+        return os.path.join(base, _CONFIG_NAME) if base else None
+    return os.path.join("/etc", _CONFIG_NAME)
+
+
 def _config_path() -> "str | None":
     explicit = os.environ.get("IMPORTPATCH_CONFIG")
     if explicit:
@@ -234,13 +247,14 @@ def _config_path() -> "str | None":
         base = os.environ.get("APPDATA")
     else:
         base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
-    return os.path.join(base, "pyimportpatch.cfg") if base else None
+    return os.path.join(base, _CONFIG_NAME) if base else None
 
 
-def _read_config(path: str) -> "list[tuple[str, str]]":
-    """``(target, patcher)`` pairs from an INI-style file: each ``[target]``
-    section lists one patcher per line; ``#`` and ``;`` start a comment line.
-    A missing file has none."""
+def _read_config(path: str) -> "list[tuple[str, str, bool]]":
+    """``(target, patcher, enabled)`` from an INI-style file: each ``[target]``
+    section lists one patcher per line, alone (enabled) or as ``patcher =
+    <boolean>``; ``#`` and ``;`` start a comment line. A missing file has
+    none."""
     if not os.path.isfile(path):
         return []
     try:
@@ -249,7 +263,7 @@ def _read_config(path: str) -> "list[tuple[str, str]]":
     except (OSError, ValueError) as exc:
         _log("cannot read %s: %s", path, exc)
         return []
-    pairs = []
+    entries = []
     target = None
     for number, line in enumerate(lines, 1):
         line = line.strip()
@@ -259,11 +273,30 @@ def _read_config(path: str) -> "list[tuple[str, str]]":
             target = line[1:-1].strip() or None
             if target is None:
                 _log("%s:%d: empty section name", path, number)
-        elif target is None or any(c.isspace() for c in line):
-            _log("%s:%d: expected [module] or one patcher per line, got %r; skipped", path, number, line)
+            continue
+        patcher, has_value, value = (part.strip() for part in line.partition("="))
+        value = value.lower()
+        if target is None or not patcher or any(c.isspace() for c in patcher):
+            _log("%s:%d: expected [module], or a patcher per line, got %r; skipped", path, number, line)
+        elif has_value and (not value or value not in _TRUE + _FALSE):
+            _log("%s:%d: %r is not a boolean (1/0, true/false, yes/no, on/off); skipped", path, number, value)
         else:
-            pairs.append((target, line))
-    return pairs
+            entries.append((target, patcher, not has_value or value in _TRUE))
+    return entries
+
+
+def _merge(entries: "list[tuple[str, str, bool]]") -> "list[tuple[str, str]]":
+    """Apply ``(target, patcher, enabled)`` in order: an enabled entry adds
+    the patcher, a disabled one removes it, so a later source overrides an
+    earlier one."""
+    merged: "dict[str, list[str]]" = {}
+    for target, patcher, enabled in entries:
+        found = merged.setdefault(target, [])
+        if enabled and patcher not in found:
+            found.append(patcher)
+        elif not enabled and patcher in found:
+            found.remove(patcher)
+    return [(target, patcher) for target, found in merged.items() for patcher in found]
 
 
 def _disabled() -> bool:
@@ -276,31 +309,35 @@ def _disabled() -> bool:
 
 
 def bootstrap() -> None:
-    """Install the import hook and register every entry-point and
-    configuration-file patcher; run once per interpreter by
-    ``importpatch.pth``. Repeated calls do nothing.
+    """Install the import hook and register the patchers of the entry
+    points, then the system configuration file, then the user's, each able
+    to enable or disable what the earlier ones registered. Run once per
+    interpreter by ``importpatch.pth``; repeated calls do nothing.
 
-    The configuration file is ``$IMPORTPATCH_CONFIG``, else
-    ``%APPDATA%\\pyimportpatch.cfg`` on Windows and
-    ``$XDG_CONFIG_HOME/pyimportpatch.cfg`` (default ``~/.config``)
-    elsewhere. It is not read in isolated mode (``python -I``) or with
-    ``-s``.
+    System file: ``$IMPORTPATCH_SYSTEM_CONFIG``, else
+    ``%PROGRAMDATA%\\pyimportpatch.cfg`` on Windows and
+    ``/etc/pyimportpatch.cfg`` elsewhere. User file:
+    ``$IMPORTPATCH_CONFIG``, else ``%APPDATA%\\pyimportpatch.cfg`` on Windows
+    and ``$XDG_CONFIG_HOME/pyimportpatch.cfg`` (default ``~/.config``)
+    elsewhere; not read in isolated mode (``python -I``) or with ``-s``.
     """
     global _bootstrapped
     if _bootstrapped or _disabled():
         return
     _bootstrapped = True
     _install_finder()
+    entries: "list[tuple[str, str, bool]]" = []
     try:
-        pairs = _entry_points()
+        entries.extend((target, patcher, True) for target, patcher in _entry_points())
     except Exception:
-        pairs = []
         _log("cannot read the %s entry points", _GROUP, exc_info=True)
+    paths = [_system_config_path()]
     if not (sys.flags.isolated or sys.flags.no_user_site):
-        path = _config_path()
+        paths.append(_config_path())
+    for path in paths:
         if path:
-            pairs.extend(_read_config(path))
-    for target, patcher in pairs:
+            entries.extend(_read_config(path))
+    for target, patcher in _merge(entries):
         add(target, patcher)
 
 

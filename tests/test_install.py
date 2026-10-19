@@ -47,6 +47,21 @@ def test_the_default_config_location_is_read(interpreter):
         target.unlink()
 
 
+def test_the_system_file_then_the_user_file_override_the_entry_points(interpreter):
+    system = interpreter.write_config({"csv": ["ip_helper:mark = false"], "json": ["ip_helper:mark"]}, "system.cfg")
+    code = "import csv, json; print(getattr(csv, 'PATCHED_BY', None), getattr(json, 'PATCHED_BY', None))"
+    try:
+        result = interpreter.run(code)
+        assert (result.stdout.split(), result.stderr) == (["None", "ip_helper"], "")
+        user = interpreter.write_config({"csv": ["ip_helper:mark = on"], "json": ["ip_helper:mark = 0"]})
+        result = interpreter.run(code, IMPORTPATCH_CONFIG=str(user))
+        assert (result.stdout.split(), result.stderr) == (["ip_helper", "None"], "")
+        isolated = interpreter.run(code, "-I", IMPORTPATCH_CONFIG=str(user))
+        assert isolated.stdout.split() == ["None", "ip_helper"]
+    finally:
+        system.unlink()
+
+
 def test_isolated_mode_keeps_entry_points_but_skips_the_config(interpreter):
     config = interpreter.write_config({"json": ["ip_helper:mark"]})
     result = interpreter.run(

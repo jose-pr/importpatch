@@ -3,6 +3,7 @@ failures that never break an import, and the registry API."""
 
 import importlib
 import inspect
+import os
 import logging
 import zipfile
 
@@ -152,24 +153,24 @@ CONFIG = """
 # patchers per module
 [csv]
 a:f
-b
+b = true
 
 ; another module
 [urllib.request]
-pkg.mod:patch
+pkg.mod:patch = Off
 [csv]
 c.d:e.f
 """
 
 
-def test_config_sections_list_patchers(tmp_path):
+def test_config_sections_list_patchers_with_an_optional_boolean(tmp_path):
     path = tmp_path / "pyimportpatch.cfg"
     path.write_text(CONFIG, encoding="utf-8")
     assert importpatch._read_config(str(path)) == [
-        ("csv", "a:f"),
-        ("csv", "b"),
-        ("urllib.request", "pkg.mod:patch"),
-        ("csv", "c.d:e.f"),
+        ("csv", "a:f", True),
+        ("csv", "b", True),
+        ("urllib.request", "pkg.mod:patch", False),
+        ("csv", "c.d:e.f", True),
     ]
     assert importpatch._read_config(str(tmp_path / "missing.cfg")) == []
 
@@ -179,6 +180,8 @@ def test_config_sections_list_patchers(tmp_path):
     [
         ("a:f\n[csv]\nb\n", ":1: expected [module]"),
         ("[csv]\na:f extra\nb\n", ":2: expected [module]"),
+        ("[csv]\na:f = maybe\nb\n", ":2: 'maybe' is not a boolean"),
+        ("[csv]\na:f =\nb\n", ":2: '' is not a boolean"),
         ("[]\nb\n", ":1: empty section name"),
     ],
 )
@@ -186,8 +189,8 @@ def test_a_bad_config_line_is_logged_with_its_place(tmp_path, caplog, text, mess
     path = tmp_path / "pyimportpatch.cfg"
     path.write_text(text, encoding="utf-8")
     with caplog.at_level(logging.WARNING, logger="importpatch"):
-        pairs = importpatch._read_config(str(path))
-    assert pairs in ([("csv", "b")], [])
+        entries = importpatch._read_config(str(path))
+    assert entries in ([("csv", "b", True)], [])
     assert str(path) + message in caplog.text
 
 
@@ -197,6 +200,28 @@ def test_an_undecodable_config_is_logged(tmp_path, caplog):
     with caplog.at_level(logging.WARNING, logger="importpatch"):
         assert importpatch._read_config(str(path)) == []
     assert "cannot read" in caplog.text and str(path) in caplog.text
+
+
+def test_later_sources_enable_and_disable_earlier_ones():
+    entries = [
+        ("csv", "from.entry:point", True),
+        ("csv", "system:one", True),
+        ("json", "system:two", True),
+        ("csv", "from.entry:point", False),
+        ("json", "system:two", False),
+        ("json", "system:two", True),
+        ("csv", "never:added", False),
+    ]
+    assert importpatch._merge(entries) == [("csv", "system:one"), ("json", "system:two")]
+
+
+def test_system_config_location(monkeypatch, tmp_path):
+    monkeypatch.setenv("IMPORTPATCH_SYSTEM_CONFIG", str(tmp_path / "s.cfg"))
+    assert importpatch._system_config_path() == str(tmp_path / "s.cfg")
+    monkeypatch.delenv("IMPORTPATCH_SYSTEM_CONFIG")
+    monkeypatch.setenv("PROGRAMDATA", str(tmp_path))
+    expected = str(tmp_path / "pyimportpatch.cfg") if os.name == "nt" else "/etc/pyimportpatch.cfg"
+    assert importpatch._system_config_path() == expected
 
 
 def test_config_location(monkeypatch, tmp_path):

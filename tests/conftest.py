@@ -61,6 +61,7 @@ class Interpreter:
     def env(self, **extra: str) -> "dict[str, str]":
         env = {k: v for k, v in os.environ.items() if not k.startswith(("IMPORTPATCH_", "PYTHON"))}
         env.update(APPDATA=str(self.config_home), XDG_CONFIG_HOME=str(self.config_home))
+        env.update(IMPORTPATCH_SYSTEM_CONFIG=str(self.root / "system.cfg"))
         env.update(extra)
         return env
 
@@ -88,8 +89,8 @@ class Interpreter:
         lines = ["[importpatch]"] + [f"{target} = {value}" for target, value in entry_points.items()]
         (info / "entry_points.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    def write_config(self, patchers: "dict[str, list[str]]") -> Path:
-        path = self.root / "pyimportpatch.cfg"
+    def write_config(self, patchers: "dict[str, list[str]]", name: str = "pyimportpatch.cfg") -> Path:
+        path = self.root / name
         path.write_text(config_text(patchers), encoding="utf-8")
         return path
 
