@@ -302,3 +302,13 @@ def bootstrap() -> None:
 
 # importpatch 0.1 wrote a .pth calling inject().
 inject = bootstrap
+
+
+def __getattr__(name: str):
+    # PEP 562: the version comes from the installed metadata, read only when
+    # asked for, so start-up never loads importlib.metadata.
+    if name == "__version__":
+        from importlib.metadata import version
+
+        return version("importpatch")
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
