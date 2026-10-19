@@ -79,18 +79,23 @@ importpatch.add("json", "mypkg.hooks:patch_json")  # runs at once if json is loa
 
 ## Configuration file
 
-For hooks that do not come from a package, a JSON file maps a module to its
-patchers:
+For hooks that do not come from a package, `pyimportpatch.cfg` has one section per
+module to patch, listing its patchers one per line:
 
-```json
-{"json": ["mypkg.hooks:patch_json"], "csv": ["mypkg.csvhooks"]}
+```ini
+# lines starting with # or ; are comments
+[json]
+mypkg.hooks:patch_json
+
+[csv]
+mypkg.csvhooks
 ```
 
 A patcher without `:function` means that module's `patch`. The file is
-`$IMPORTPATCH_CONFIG`, else `%APPDATA%\importpatch\patches.json` on Windows and
-`$XDG_CONFIG_HOME/importpatch/patches.json` (default `~/.config`) elsewhere. It is
+`$IMPORTPATCH_CONFIG`, else `%APPDATA%\pyimportpatch.cfg` on Windows and
+`$XDG_CONFIG_HOME/pyimportpatch.cfg` (default `~/.config`) elsewhere. It is
 never read from the working directory, and not at all under `python -I` or `-s`.
-A malformed file is logged, naming the path.
+A line it cannot read is logged with the file and line number, and skipped.
 
 ## Migrating from 0.1
 
@@ -98,7 +103,8 @@ A malformed file is logged, naming the path.
   uninstalling removes it, and `IMPORTPATCH_DISABLE=1` turns it off. Installing 0.2
   replaces the `importpatch.pth` that `enable` wrote.
 - `.pymodpatch.json` in site-packages, `~` or the working directory is no longer read;
-  move its content to the configuration file above, or declare entry points.
+  move its entries to `pyimportpatch.cfg` (one `[module]` section each), or declare
+  entry points.
 - `rm()` is `remove()`; `MODULES_TO_PATCH` is private (use `patches()`).
 - A hook that raises or cannot be imported is logged, instead of being ignored silently
   or, for a missing package, failing the import.

@@ -82,11 +82,13 @@ calls do nothing. Does nothing when `IMPORTPATCH_DISABLE` is true.
 
 ## Configuration file
 
-`{"<target>": ["<patcher>", ...]}` as UTF-8 JSON, at `$IMPORTPATCH_CONFIG`, else
-`%APPDATA%\importpatch\patches.json` on Windows and
-`$XDG_CONFIG_HOME/importpatch/patches.json` (default `~/.config`) elsewhere. Read by
-`bootstrap()`. Not read in isolated mode (`python -I`) or with `-s`. A missing file is
-not an error.
+`pyimportpatch.cfg`, UTF-8: a `[<target>]` section per module to patch, then one
+patcher per line; blank lines and lines starting with `#` or `;` are ignored; a
+section may repeat. At `$IMPORTPATCH_CONFIG`, else `%APPDATA%\pyimportpatch.cfg` on
+Windows and `$XDG_CONFIG_HOME/pyimportpatch.cfg` (default `~/.config`) elsewhere. Read
+by `bootstrap()`. Not read in isolated mode (`python -I`) or with `-s`. A missing file
+is not an error; a line outside a section, or holding spaces, is logged with the file
+and line number and skipped.
 
 ## Environment variables
 
@@ -100,7 +102,7 @@ not an error.
 - **Failures are logged, never raised.** A patcher whose module is missing, whose
   attribute is absent, or that raises is logged at WARNING on the `importpatch`
   logger (with the traceback) and skipped; later patchers still run and the import
-  succeeds. A malformed configuration file is logged with its path. With no logging
+  succeeds. An unreadable configuration file or line is logged with its place. With no logging
   configured, Python prints WARNING records to stderr.
 - A module imported before `bootstrap()` (by `sitecustomize`, an earlier `.pth`) is
   patched when its hook is registered, not before.

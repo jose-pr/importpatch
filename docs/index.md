@@ -34,9 +34,9 @@ importpatch.add("json", "mypkg.hooks:patch_json")  # runs at once if json is loa
 ```
 
 A patcher written `package.module` (no `:function`) means that module's `patch`.
-Hooks not provided by a package can go in a configuration file,
-`$IMPORTPATCH_CONFIG` or `importpatch/patches.json` in the platform configuration
-directory, as `{"json": ["mypkg.hooks:patch_json"]}`.
+Hooks not provided by a package can go in `pyimportpatch.cfg` in the platform
+configuration directory (or `$IMPORTPATCH_CONFIG`): a `[json]` section, then
+`mypkg.hooks:patch_json` on its own line.
 
 ## Learn more
 
