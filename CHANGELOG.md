@@ -21,11 +21,13 @@ Planned as 0.2.0; it changes the 0.1 API.
   `IMPORTPATCH_DISABLE=1` turns it off.
 - A module already imported when its hook is registered is patched at once.
 - `importpatch.patches()` lists the registry; `importpatch.__version__`.
-- The configuration file is `pyimportpatch.cfg`: a `[module]` section per module to
-  patch, one patcher per line. It is `$IMPORTPATCH_CONFIG`, else
-  `%APPDATA%\pyimportpatch.cfg` (Windows) or `$XDG_CONFIG_HOME/pyimportpatch.cfg`
-  (default `~/.config`). A patcher may be `package.module:function` or
-  `package.module` (its `patch`).
+- Configuration files named `pyimportpatch.cfg`: a `[module]` section per module to
+  patch, one patcher per line, `patcher = false` to disable one (an entry point's
+  included). A system file (`/etc/pyimportpatch.cfg`, `%PROGRAMDATA%` on Windows,
+  or `$IMPORTPATCH_SYSTEM_CONFIG`) and then the user's (`$XDG_CONFIG_HOME`,
+  `%APPDATA%` on Windows, or `$IMPORTPATCH_CONFIG`) are applied over the entry
+  points. A patcher may be `package.module:function` or `package.module` (its
+  `patch`).
 - MIT license.
 
 ### Changed
@@ -38,7 +40,8 @@ Planned as 0.2.0; it changes the 0.1 API.
   no longer ignored silently. A configuration line that cannot be read is logged with
   the file and line number.
 - `.pymodpatch.json` (in the working directory, site-packages or `~`) is no longer read;
-  `pyimportpatch.cfg` replaces it and is not read under `python -I` or `-s`.
+  `pyimportpatch.cfg` replaces it, and the user file is not read under `python -I` or
+  `-s`.
 - `rm(target, patcher)` is `remove(target, patcher=None)`; `remove(target)` removes every
   patcher (in 0.1, `rm(target, None)` raised `KeyError`).
 - Packaged with `pyproject.toml`; the source distribution builds (0.1.3's lacked the

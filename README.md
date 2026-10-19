@@ -79,23 +79,34 @@ importpatch.add("json", "mypkg.hooks:patch_json")  # runs at once if json is loa
 
 ## Configuration file
 
-For hooks that do not come from a package, `pyimportpatch.cfg` has one section per
-module to patch, listing its patchers one per line:
+`pyimportpatch.cfg` adds hooks that do not come from a package, and switches
+hooks off. It has one section per module to patch, then one patcher per line:
 
 ```ini
 # lines starting with # or ; are comments
 [json]
 mypkg.hooks:patch_json
 
-[csv]
-mypkg.csvhooks
+[requests]
+otherpkg.hooks:patch_requests = false
 ```
 
-A patcher without `:function` means that module's `patch`. The file is
-`$IMPORTPATCH_CONFIG`, else `%APPDATA%\pyimportpatch.cfg` on Windows and
-`$XDG_CONFIG_HOME/pyimportpatch.cfg` (default `~/.config`) elsewhere. It is
-never read from the working directory, and not at all under `python -I` or `-s`.
-A line it cannot read is logged with the file and line number, and skipped.
+A patcher alone, or `= true`, enables it; `= false` disables it, whether a package's
+entry point, an earlier file or the same file registered it (booleans: `1`/`0`,
+`true`/`false`, `yes`/`no`, `on`/`off`). A patcher without `:function` means that
+module's `patch`.
+
+Two files are read and merged, after the entry points, each overriding what came
+before it:
+
+| File | Windows | Elsewhere | Override |
+| --- | --- | --- | --- |
+| system | `%PROGRAMDATA%\pyimportpatch.cfg` | `/etc/pyimportpatch.cfg` | `IMPORTPATCH_SYSTEM_CONFIG` |
+| user | `%APPDATA%\pyimportpatch.cfg` | `$XDG_CONFIG_HOME/pyimportpatch.cfg` (default `~/.config`) | `IMPORTPATCH_CONFIG` |
+
+The user file is not read under `python -I` or `-s`; nothing is read from the
+working directory. A line that cannot be read is logged with the file and line
+number, and skipped.
 
 ## Migrating from 0.1
 

@@ -83,19 +83,31 @@ calls do nothing. Does nothing when `IMPORTPATCH_DISABLE` is true.
 ## Configuration file
 
 `pyimportpatch.cfg`, UTF-8: a `[<target>]` section per module to patch, then one
-patcher per line; blank lines and lines starting with `#` or `;` are ignored; a
-section may repeat. At `$IMPORTPATCH_CONFIG`, else `%APPDATA%\pyimportpatch.cfg` on
-Windows and `$XDG_CONFIG_HOME/pyimportpatch.cfg` (default `~/.config`) elsewhere. Read
-by `bootstrap()`. Not read in isolated mode (`python -I`) or with `-s`. A missing file
-is not an error; a line outside a section, or holding spaces, is logged with the file
-and line number and skipped.
+line per patcher: `<patcher>` or `<patcher> = true` enables it, `<patcher> = false`
+disables it (booleans `1`/`0`, `true`/`false`, `yes`/`no`, `on`/`off`, any case).
+Blank lines and lines starting with `#` or `;` are ignored; a section may repeat.
+
+`bootstrap()` applies, in order, the entry points, the system file, then the user
+file; each line enables or disables relative to everything before it, so a file can
+switch off a package's entry point.
+
+- System file: `$IMPORTPATCH_SYSTEM_CONFIG`, else `%PROGRAMDATA%\pyimportpatch.cfg`
+  on Windows and `/etc/pyimportpatch.cfg` elsewhere. Always read.
+- User file: `$IMPORTPATCH_CONFIG`, else `%APPDATA%\pyimportpatch.cfg` on Windows and
+  `$XDG_CONFIG_HOME/pyimportpatch.cfg` (default `~/.config`) elsewhere. Not read in
+  isolated mode (`python -I`) or with `-s`.
+
+A missing file is not an error. A line outside a section, a patcher holding spaces,
+or a value that is not a boolean is logged with the file and line number and
+skipped.
 
 ## Environment variables
 
 - `IMPORTPATCH_DISABLE` — `1`/`true`/`yes`/`on` (any case) makes `bootstrap()` do
   nothing; empty or `0`/`false`/`no`/`off` leaves it on. Any other value is logged and
   the hooks stay on.
-- `IMPORTPATCH_CONFIG` — path of the configuration file.
+- `IMPORTPATCH_CONFIG` — path of the user configuration file.
+- `IMPORTPATCH_SYSTEM_CONFIG` — path of the system configuration file.
 
 ## Gotchas
 
